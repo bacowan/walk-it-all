@@ -1,0 +1,455 @@
+package dev.walkitall.app
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.text.format.DateUtils
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.walkitall.core.AreaStats
+import java.io.IOException
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val accent = Color(0xFFB84300)
+            val colors = if (isSystemInDarkTheme()) {
+                darkColorScheme(primary = Color(0xFFFFB693), secondaryContainer = Color(0xFF5C4032))
+            } else {
+                lightColorScheme(primary = accent, secondaryContainer = Color(0xFFFFDBCB))
+            }
+            MaterialTheme(colors) { WalkItAllApp() }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AutoRecord.apply(this) // permissions may have been changed in the system settings
+    }
+}
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    Map("Map", Icons.Default.Place),
+    Areas("Areas", Icons.Default.Star),
+    Walks("Walks", Icons.AutoMirrored.Filled.List),
+    Settings("Settings", Icons.Default.Settings),
+}
+
+@Composable
+private fun WalkItAllApp(vm: MainViewModel = viewModel()) {
+    var tab by rememberSaveable { mutableStateOf(Tab.Map) }
+    val snackbar = remember { SnackbarHostState() }
+    val message by vm.message.collectAsStateWithLifecycle()
+    LaunchedEffect(message) {
+        message?.let { snackbar.showSnackbar(it); vm.message.value = null }
+    }
+    BackHandler(tab != Tab.Map) { tab = Tab.Map }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            NavigationBar {
+                for (t in Tab.entries) NavigationBarItem(tab == t, { tab = t }, { Icon(t.icon, null) }, label = { Text(t.label) })
+            }
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
+            // The map stays underneath, so that it keeps its place and need not load again.
+            MapScreen(vm)
+            if (tab != Tab.Map) Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.statusBarsPadding()) {
+                    Text(tab.label, Modifier.padding(16.dp), style = MaterialTheme.typography.headlineMedium)
+                    when (tab) {
+                        Tab.Areas -> AreasScreen(vm) { tab = Tab.Map }
+                        Tab.Walks -> WalksScreen(vm)
+                        else -> SettingsScreen()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MapScreen(vm: MainViewModel) {
+    val context = LocalContext.current
+    val mode by vm.mode.collectAsStateWithLifecycle()
+    val selected by vm.selected.collectAsStateWithLifecycle()
+    val roads by vm.roads.collectAsStateWithLifecycle()
+    val walked by vm.walked.collectAsStateWithLifecycle()
+    val live by WalkService.live.collectAsStateWithLifecycle()
+    val recording by WalkService.recording.collectAsStateWithLifecycle()
+    val status by vm.status.collectAsStateWithLifecycle()
+    val districts by vm.districts.collectAsStateWithLifecycle()
+    var recenter by remember { mutableIntStateOf(0) }
+    var naming by remember { mutableStateOf(false) }
+    var hasLocation by remember { mutableStateOf(false) }
+    var ready by remember { mutableStateOf(true) }
+    LifecycleResumeEffect(Unit) {
+        hasLocation = AutoRecord.hasForeground(context)
+        ready = AutoRecord.hasAll(context)
+        onPauseOrDispose { }
+    }
+    BackHandler(mode != Mode.Browse || selected != null) {
+        if (mode != Mode.Browse) vm.mode.value = Mode.Browse else vm.select(null)
+    }
+
+    val draft = (mode as? Mode.Draw)?.points.orEmpty()
+    // Remembered by id: measuring makes a new Area object, which must not move the map again.
+    val region = remember(selected?.id) { selected?.region }
+
+    Box(Modifier.fillMaxSize()) {
+        WalkMap(roads, walked, live, region, draft, hasLocation, recenter, vm::onView, vm::onTap, Modifier.fillMaxSize())
+
+        Column(Modifier.statusBarsPadding().padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!ready) PermissionCard { hasLocation = AutoRecord.hasForeground(context); ready = AutoRecord.hasAll(context) }
+            if (recording) Notice("Recording your walk")
+            status?.let { Notice(it, busy = true) }
+            when (mode) {
+                Mode.PickDistrict -> Notice("Tap a place to see the districts it belongs to")
+                is Mode.Draw -> Notice("Tap the map to mark the corners of your area")
+                Mode.Browse -> Unit
+            }
+        }
+
+        Column(
+            Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (hasLocation) SmallFloatingActionButton({ recenter++ }, Modifier.align(Alignment.End)) {
+                Icon(Icons.Default.LocationOn, "Show my location")
+            }
+            val area = selected
+            when {
+                mode is Mode.Draw -> ButtonRow {
+                    TextButton({ vm.mode.value = Mode.Browse }) { Text("Cancel") }
+                    TextButton(vm::undoPoint, enabled = draft.isNotEmpty()) { Text("Undo") }
+                    Button({ naming = true }, enabled = draft.size >= 3) { Text("Done") }
+                }
+                mode == Mode.PickDistrict -> ButtonRow { TextButton({ vm.mode.value = Mode.Browse }) { Text("Cancel") } }
+                area != null -> AreaCard(area, vm)
+                else -> ButtonRow {
+                    FilledTonalButton({ vm.mode.value = Mode.PickDistrict }) { Text("Pick district") }
+                    FilledTonalButton({ vm.mode.value = Mode.Draw() }) { Text("Draw area") }
+                }
+            }
+        }
+    }
+
+    if (naming) NameDialog({ naming = false }) { naming = false; vm.saveDrawing(it) }
+    districts?.let { list ->
+        AlertDialog(
+            onDismissRequest = { vm.districts.value = null },
+            confirmButton = { TextButton({ vm.districts.value = null }) { Text("Cancel") } },
+            title = { Text("Which area?") },
+            text = {
+                LazyColumn {
+                    items(list) { d ->
+                        ListItem(
+                            { Text(d.name) }, Modifier.clickable { vm.pick(d) },
+                            supportingContent = { Text("${d.detail}, about ${km(d.spanMeters)} across") },
+                        )
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ButtonRow(content: @Composable () -> Unit) {
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) { content() }
+    }
+}
+
+@Composable
+private fun Notice(text: String, busy: Boolean = false) {
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Text(text, Modifier.padding(12.dp))
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun PermissionCard(onChange: () -> Unit) {
+    val context = LocalContext.current
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val background = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        AutoRecord.apply(context); asked = true; onChange()
+    }
+    val foreground = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked = true; onChange() }
+    val step2 = AutoRecord.hasForeground(context)
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (step2) "Allow location all the time" else "Set up automatic recording", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (step2) "Walks start while the app is closed, so choose “Allow all the time” on the next screen. Your location stays on this phone and in your own backup."
+                else "Walk It All notices when you start walking and records the roads you take. It needs your precise location and physical activity.",
+            )
+            Row {
+                Button({
+                    if (step2) background.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    else foreground.launch(AutoRecord.foreground.toTypedArray())
+                }) { Text("Continue") }
+                // After two refusals the system no longer asks, and only its settings page is left.
+                if (asked) TextButton({
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                }) { Text("Open app settings") }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AreaCard(a: Area, vm: MainViewModel) {
+    var deleting by remember { mutableStateOf(false) }
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text(a.name, style = MaterialTheme.typography.titleMedium)
+            Progress(a.stats, large = true)
+            Row(Modifier.fillMaxWidth(), Arrangement.End) {
+                TextButton({ deleting = true }) { Text("Delete") }
+                TextButton({ vm.refresh(a) }) { Text("Update roads") }
+                TextButton({ vm.select(null) }) { Text("Close") }
+            }
+        }
+    }
+    if (deleting) ConfirmDelete("Delete ${a.name}?", "Your walks are kept.", { deleting = false }) { vm.deleteArea(a) }
+}
+
+@Composable
+private fun Progress(s: AreaStats?, large: Boolean = false) {
+    if (s == null) {
+        Text("Waiting for road data")
+        return
+    }
+    if (s.totalMeters == 0.0) {
+        Text("No walkable roads here")
+        return
+    }
+    Text(percent(s.fraction), style = if (large) MaterialTheme.typography.displaySmall else MaterialTheme.typography.titleLarge)
+    LinearProgressIndicator({ s.fraction.toFloat() }, Modifier.fillMaxWidth().padding(vertical = 6.dp))
+    Text("${km(s.walkedMeters)} of ${km(s.totalMeters)} walked")
+}
+
+@Composable
+private fun NameDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Name this area") },
+        text = { OutlinedTextField(name, { name = it }, singleLine = true) },
+        confirmButton = { TextButton({ onSave(name.trim()) }, enabled = name.isNotBlank()) { Text("Save") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun ConfirmDelete(title: String, text: String, onDismiss: () -> Unit, onDelete: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = { TextButton({ onDismiss(); onDelete() }) { Text("Delete") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+internal fun AreasScreen(vm: MainViewModel, onOpen: () -> Unit) {
+    val areas by vm.areas.collectAsStateWithLifecycle()
+    if (areas.isEmpty()) Text("Pick a district or draw an area on the map to see how much of it you have walked.", Modifier.padding(16.dp))
+    LazyColumn {
+        items(areas, key = { it.id }) { a ->
+            Card({ vm.select(a.id); onOpen() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(a.name, style = MaterialTheme.typography.titleMedium)
+                    Progress(a.stats)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WalksScreen(vm: MainViewModel) {
+    val context = LocalContext.current
+    val walks by vm.walks.collectAsStateWithLifecycle()
+    var deleting by remember { mutableStateOf<Walk?>(null) }
+    if (walks.isEmpty()) Text("Your walks will appear here. Recording starts by itself a minute or so after you set off.", Modifier.padding(16.dp))
+    LazyColumn {
+        items(walks, key = { it.id }) { w ->
+            ListItem(
+                { Text(DateUtils.formatDateTime(context, w.start, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_SHOW_TIME)) },
+                supportingContent = {
+                    Text(if (w.state == Store.MATCHED) "${km(w.meters)}, ${(w.end - w.start) / 60_000} min" else "Waiting to be matched to the map")
+                },
+                trailingContent = { IconButton({ deleting = w }) { Icon(Icons.Default.Delete, "Delete walk") } },
+            )
+            HorizontalDivider()
+        }
+    }
+    deleting?.let { w ->
+        ConfirmDelete("Delete this walk?", "Roads you walked only on this walk turn grey again. It is removed from your backup too.", { deleting = null }) { vm.deleteWalk(w) }
+    }
+}
+
+@Composable
+internal fun SettingsScreen() {
+    val context = LocalContext.current
+    val app = context.app
+    val scope = rememberCoroutineScope()
+    val version by app.store.version.collectAsStateWithLifecycle()
+    var auto by remember { mutableStateOf(app.prefs.autoRecord) }
+    var backup by remember { mutableStateOf(app.prefs.backupOn) }
+    // Read again whenever the backup worker reports back.
+    val last = remember(version, backup) { app.prefs.lastBackup }
+    var error by remember(version) { mutableStateOf(app.prefs.backupError) }
+
+    fun connected() {
+        app.prefs.backupOn = true
+        app.prefs.backupError = null
+        error = null
+        backup = true
+        Work.backUp(context)
+    }
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        if (it.resultCode == Activity.RESULT_OK) connected() else error = "Google sign-in was cancelled or refused"
+    }
+    fun connect() {
+        scope.launch {
+            try {
+                val r = DriveBackup.authorize(context)
+                val ask = r.pendingIntent
+                if (r.hasResolution() && ask != null) consent.launch(IntentSenderRequest.Builder(ask.intentSender).build()) else connected()
+            } catch (e: IOException) {
+                error = e.message
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalStateException) {
+                error = e.message
+            }
+        }
+    }
+
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingSwitch("Record walks automatically", "Uses GPS only while you are walking", auto) {
+            auto = it
+            app.prefs.autoRecord = it
+            AutoRecord.apply(context)
+        }
+        HorizontalDivider()
+        SettingSwitch("Back up to Google Drive", "Walks and areas, in a private folder only this app can read", backup) {
+            if (it) connect() else { app.prefs.backupOn = false; backup = false }
+        }
+        if (backup) {
+            Text(if (last == 0L) "Not backed up yet" else "Last backup ${DateUtils.getRelativeTimeSpanString(last)}")
+            FilledTonalButton({ connect() }) { Text("Sync now") }
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Text("Turning this on also restores walks and areas from an earlier backup.", style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider()
+        About()
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun ColumnScope.About() {
+    Text("About the map", style = MaterialTheme.typography.titleMedium)
+    Text("Map data © OpenStreetMap contributors, under the Open Database License. Map tiles by OpenFreeMap.")
+    Text(
+        "To fetch roads and districts, the app sends the map squares around your walks, the part of the map you look at, and places you tap to the " +
+            "public OpenStreetMap servers. Your recorded tracks are never sent there.",
+    )
+}
+
+@Composable
+private fun SettingSwitch(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    ListItem({ Text(title) }, supportingContent = { Text(detail) }, trailingContent = { Switch(on, onChange) })
+}
+
+private fun km(m: Double) = String.format(Locale.getDefault(), if (m < 99_950) "%.1f km" else "%.0f km", m / 1000)
+
+/** Rounds down, so that 100% means all of it. */
+private fun percent(f: Double) = String.format(Locale.getDefault(), "%.1f%%", kotlin.math.floor(f * 1000 + 1e-6) / 10)

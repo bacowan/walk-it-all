@@ -1,4 +1,4 @@
-# Walked
+# Walk It All
 
 An Android app that colours in the streets you have walked. Streets you have not walked are grey. Pick a
 district or draw an area to see what percentage of its streets you have covered.
@@ -8,7 +8,7 @@ district or draw an area to see what percentage of its streets you have covered.
 - **Counts by distance.** Walking half a street gives you half its length.
 - **Counts streets and footpaths.** Motorways, private roads, driveways, parking aisles and separately mapped
   pavements are left out, since a pavement would count its street twice. The rules are in
-  [`RoadFilter.kt`](core/src/main/kotlin/dev/walked/core/RoadFilter.kt).
+  [`RoadFilter.kt`](core/src/main/kotlin/dev/walkitall/core/RoadFilter.kt).
 - **Stays on your phone.** Walks, areas and road data are in a local database. Backup goes to a private folder
   in your own Google Drive.
 
@@ -24,12 +24,12 @@ key of whichever computer made them, so an APK from another computer will not in
 your own, make it once and keep it somewhere safe:
 
 ```sh
-keytool -genkeypair -keystore walked.keystore -alias walked -keyalg RSA -keysize 4096 -validity 20000 -dname CN=Walked
-export WALKED_KEYSTORE=$PWD/walked.keystore WALKED_KEYSTORE_PASSWORD=...
+keytool -genkeypair -keystore walkitall.keystore -alias walkitall -keyalg RSA -keysize 4096 -validity 20000 -dname CN=WalkItAll
+export WALKITALL_KEYSTORE=$PWD/walkitall.keystore WALKITALL_KEYSTORE_PASSWORD=...
 ```
 
-GitHub Actions also builds an APK for every push to `main` (Actions tab, latest run, `walked-apk`). To sign
-those with your key, add the repository secrets `KEYSTORE_BASE64` (the output of `base64 -w0 walked.keystore`)
+GitHub Actions also builds an APK for every push to `main` (Actions tab, latest run, `walk-it-all-apk`). To sign
+those with your key, add the repository secrets `KEYSTORE_BASE64` (the output of `base64 -w0 walkitall.keystore`)
 and `KEYSTORE_PASSWORD`.
 
 On the phone, choose **Allow all the time** for location: walks start while the app is closed. Some makers
@@ -45,7 +45,7 @@ Google only lets an app use Drive once its owner has registered it. This is free
 3. Set up the **OAuth consent screen** for **External** users. Add the scope
    `https://www.googleapis.com/auth/drive.appdata`, then **publish** the app. (Left in testing, it only works for
    accounts you list as test users.)
-4. Under **Credentials**, create an **OAuth client ID** of type **Android**, with package name `dev.walked.app`
+4. Under **Credentials**, create an **OAuth client ID** of type **Android**, with package name `dev.walkitall.app`
    and the SHA-1 of the key that signs your build. `./gradlew :app:signingReport` shows it.
 5. In the app: **Settings > Back up to Google Drive**.
 

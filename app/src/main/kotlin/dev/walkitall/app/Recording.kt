@@ -1,0 +1,213 @@
+package dev.walkitall.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.google.android.gms.location.ActivityRecognition
+import com.google.android.gms.location.ActivityTransition
+import com.google.android.gms.location.ActivityTransitionRequest
+import com.google.android.gms.location.ActivityTransitionResult
+import com.google.android.gms.location.DetectedActivity
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import dev.walkitall.core.Fix
+import dev.walkitall.core.TrackFilter
+import dev.walkitall.core.distance
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Asks the system to say when walking starts, so that GPS can stay off the rest of the time. */
+object AutoRecord {
+    val foreground = buildList {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        add(Manifest.permission.ACTIVITY_RECOGNITION)
+        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun Context.has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+
+    fun hasForeground(c: Context) =
+        c.has(Manifest.permission.ACCESS_FINE_LOCATION) && c.has(Manifest.permission.ACTIVITY_RECOGNITION)
+
+    fun hasAll(c: Context) = hasForeground(c) && c.has(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+
+    /** Safe to call at any time; does what the setting and the permissions allow. */
+    @SuppressLint("MissingPermission")
+    fun apply(c: Context) {
+        val client = ActivityRecognition.getClient(c)
+        // Mutable because the system adds the detected activity to it.
+        val intent = PendingIntent.getBroadcast(
+            c, 0, Intent(c, ActivityReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        if (!hasAll(c)) return
+        if (!c.app.prefs.autoRecord) {
+            client.removeActivityTransitionUpdates(intent)
+            return
+        }
+        val transitions = listOf(
+            DetectedActivity.WALKING, DetectedActivity.RUNNING, DetectedActivity.IN_VEHICLE, DetectedActivity.ON_BICYCLE,
+        ).map {
+            ActivityTransition.Builder().setActivityType(it)
+                .setActivityTransition(ActivityTransition.ACTIVITY_TRANSITION_ENTER).build()
+        }
+        client.requestActivityTransitionUpdates(ActivityTransitionRequest(transitions), intent)
+            .addOnFailureListener { Log.w("WalkItAll", "Could not watch for walking", it) }
+    }
+}
+
+class ActivityReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val latest = ActivityTransitionResult.extractResult(intent)?.transitionEvents?.lastOrNull() ?: return
+        val age = SystemClock.elapsedRealtimeNanos() - latest.elapsedRealTimeNanos
+        if (age > TimeUnit.MINUTES.toNanos(10)) return
+        val service = Intent(context, WalkService::class.java)
+        when (latest.activityType) {
+            DetectedActivity.WALKING, DetectedActivity.RUNNING -> {
+                if (!context.app.prefs.autoRecord || !AutoRecord.hasAll(context)) return
+                try {
+                    ContextCompat.startForegroundService(context, service)
+                } catch (e: IllegalStateException) {
+                    Log.w("WalkItAll", "The system did not allow recording to start", e)
+                }
+            }
+            else -> context.stopService(service)
+        }
+    }
+}
+
+/** The system forgets the request on a restart or an update of the app. */
+class RestartReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        AutoRecord.apply(context)
+        Work.process(context)
+    }
+}
+
+/** Records GPS while walking, and stops by itself after a while without movement. */
+class WalkService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val client by lazy { LocationServices.getFusedLocationProviderClient(this) }
+    private val incoming = Channel<Fix>(Channel.UNLIMITED)
+    private var started = false
+    private var anchor: Fix? = null
+    @Volatile private var lastMoved = 0L
+
+    private val callback = object : LocationCallback() {
+        override fun onLocationResult(r: LocationResult) {
+            for (l in r.locations) incoming.trySend(Fix(l.time, l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 999f))
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        try {
+            ServiceCompat.startForeground(this, 1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        } catch (e: RuntimeException) { // permission withdrawn, or start not allowed
+            Log.w("WalkItAll", "Could not start recording", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!started) begin()
+        return START_STICKY // if the system kills the app during a walk, the rest is still recorded
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun begin() {
+        started = true
+        lastMoved = SystemClock.elapsedRealtime()
+        live.value = emptyList()
+        recording.value = true
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5_000)
+            .setMinUpdateIntervalMillis(2_000).setMaxUpdateDelayMillis(0).build()
+        client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+        val app = app
+        // Not in this service's scope: readings already received are written even as the service stops.
+        CoroutineScope(Dispatchers.IO).launch {
+            var walk: String? = null
+            for (f in incoming) {
+                if (f.accuracy > TrackFilter.MAX_ACCURACY) continue
+                val id = walk ?: app.store.startWalk(f.time).also { walk = it }
+                app.store.addFix(id, f)
+                live.update { it + f }
+                val a = anchor
+                if (a == null || distance(a.lat, a.lon, f.lat, f.lon) > 25) {
+                    anchor = f
+                    lastMoved = SystemClock.elapsedRealtime()
+                }
+            }
+            walk?.let(app.store::finishWalks)
+            recording.value = false
+            live.value = emptyList()
+            Work.process(app)
+        }
+        scope.launch {
+            while (SystemClock.elapsedRealtime() - lastMoved < IDLE_MS) delay(30_000)
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        client.removeLocationUpdates(callback)
+        incoming.close()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun notification() = run {
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel("walk", "Recording walks", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, Intent(this, WalkService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+        NotificationCompat.Builder(this, "walk")
+            .setSmallIcon(R.drawable.ic_walk)
+            .setContentTitle("Recording your walk")
+            .setContentText("Stops by itself when you stop walking")
+            .setContentIntent(open)
+            .addAction(0, "Stop", stop)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        private const val STOP = "stop"
+        private val IDLE_MS = TimeUnit.MINUTES.toMillis(6)
+
+        val recording = MutableStateFlow(false)
+
+        /** The walk being recorded, for drawing on the map. */
+        val live = MutableStateFlow<List<Fix>>(emptyList())
+    }
+}

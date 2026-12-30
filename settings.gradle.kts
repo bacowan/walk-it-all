@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "walked"
+rootProject.name = "walk-it-all"
 include(":core", ":app")

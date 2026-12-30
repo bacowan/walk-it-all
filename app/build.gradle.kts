@@ -5,13 +5,13 @@ plugins {
 }
 
 // Optional: sign with your own key by setting these (see README). Without them the debug key is used.
-val keystore = providers.environmentVariable("WALKED_KEYSTORE")
+val keystore = providers.environmentVariable("WALKITALL_KEYSTORE")
 
 android {
-    namespace = "dev.walked.app"
+    namespace = "dev.walkitall.app"
     compileSdk = 36
     defaultConfig {
-        applicationId = "dev.walked.app"
+        applicationId = "dev.walkitall.app"
         minSdk = 29
         targetSdk = 36
         versionCode = 1
@@ -21,9 +21,9 @@ android {
     if (keystore.isPresent) {
         signingConfigs.create("own") {
             storeFile = file(keystore.get())
-            storePassword = System.getenv("WALKED_KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("WALKED_KEY_ALIAS") ?: "walked"
-            keyPassword = System.getenv("WALKED_KEYSTORE_PASSWORD")
+            storePassword = System.getenv("WALKITALL_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("WALKITALL_KEY_ALIAS") ?: "walkitall"
+            keyPassword = System.getenv("WALKITALL_KEYSTORE_PASSWORD")
         }
     }
     buildTypes {
