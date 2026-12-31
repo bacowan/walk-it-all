@@ -28,11 +28,18 @@ keytool -genkeypair -keystore walkitall.keystore -alias walkitall -keyalg RSA -k
 export WALKITALL_KEYSTORE=$PWD/walkitall.keystore WALKITALL_KEYSTORE_PASSWORD=...
 ```
 
-GitHub Actions also builds an APK for every push to `main` (Actions tab, latest run, `walk-it-all-apk`). To sign
-those with your key, add the repository secrets `KEYSTORE_BASE64` (the output of `base64 -w0 walkitall.keystore`)
-and `KEYSTORE_PASSWORD`.
+To have GitHub sign with that key, add two repository secrets (**Settings > Secrets and variables > Actions**):
+`KEYSTORE_BASE64`, the output of `base64 -w0 walkitall.keystore`, and `KEYSTORE_PASSWORD`. Every push to `main`
+then publishes a signed release. Without the secrets, GitHub only builds a test APK (Actions tab, latest run).
 
-On the phone, choose **Allow all the time** for location: walks start while the app is closed. Some makers
+### Automatic updates
+
+Install [Obtainium](https://github.com/ImranR98/Obtainium/releases/latest) on the phone and add this
+repository's address. It installs Walk It All and keeps it up to date from the releases.
+
+### On the phone
+
+Choose **Allow all the time** for location: walks start while the app is closed. Some makers
 (Samsung, Xiaomi, OnePlus and others) stop background apps; if walks go missing, set the app's battery use to
 **Unrestricted** in the system settings.
 
@@ -46,7 +53,7 @@ Google only lets an app use Drive once its owner has registered it. This is free
    `https://www.googleapis.com/auth/drive.appdata`, then **publish** the app. (Left in testing, it only works for
    accounts you list as test users.)
 4. Under **Credentials**, create an **OAuth client ID** of type **Android**, with package name `dev.walkitall.app`
-   and the SHA-1 of the key that signs your build. `./gradlew :app:signingReport` shows it.
+   and the SHA-1 of the key that signs your build. `./gradlew :app:signingReport` shows it, and each GitHub release lists its own.
 5. In the app: **Settings > Back up to Google Drive**.
 
 Nothing needs copying into the code. Backing up merges in both directions, so turning it on with a new phone

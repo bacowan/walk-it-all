@@ -7,6 +7,9 @@ plugins {
 // Optional: sign with your own key by setting these (see README). Without them the debug key is used.
 val keystore = providers.environmentVariable("WALKITALL_KEYSTORE")
 
+// Goes up with every build on GitHub, since Android only installs an update with a higher number.
+val build = providers.environmentVariable("WALKITALL_BUILD").orNull?.toInt() ?: 1
+
 android {
     namespace = "dev.walkitall.app"
     compileSdk = 36
@@ -14,8 +17,8 @@ android {
         applicationId = "dev.walkitall.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = build
+        versionName = "1.0.$build"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     if (keystore.isPresent) {
