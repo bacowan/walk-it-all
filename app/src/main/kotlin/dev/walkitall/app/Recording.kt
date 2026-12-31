@@ -43,6 +43,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** What the user has allowed, at the moment it was read. */
+data class Permissions(val location: Boolean, val activity: Boolean, val background: Boolean) {
+    val foreground get() = location && activity
+    val all get() = foreground && background
+}
+
 /** Asks the system to say when walking starts, so that GPS can stay off the rest of the time. */
 object AutoRecord {
     val foreground = buildList {
@@ -54,10 +60,13 @@ object AutoRecord {
 
     private fun Context.has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
-    fun hasForeground(c: Context) =
-        c.has(Manifest.permission.ACCESS_FINE_LOCATION) && c.has(Manifest.permission.ACTIVITY_RECOGNITION)
+    fun permissions(c: Context) = Permissions(
+        location = c.has(Manifest.permission.ACCESS_FINE_LOCATION),
+        activity = c.has(Manifest.permission.ACTIVITY_RECOGNITION),
+        background = c.has(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+    )
 
-    fun hasAll(c: Context) = hasForeground(c) && c.has(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    fun hasAll(c: Context) = permissions(c).all
 
     /** Safe to call at any time; does what the setting and the permissions allow. */
     @SuppressLint("MissingPermission")

@@ -1,5 +1,6 @@
 package dev.walkitall.app
 
+import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -7,7 +8,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -28,6 +33,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -121,6 +127,30 @@ class AppTest {
         process()
         assertEquals(0.5, store.areas().single().stats!!.fraction, 0.02)
         assertEquals(listOf(3L), store.ways(square.cells()).map { it.id })
+    }
+
+    @Test fun `permission card follows what is granted`() {
+        compose.setContent {
+            var p by rememberPermissions()
+            if (!p.all) PermissionCard(p) { p = AutoRecord.permissions(app) }
+        }
+        fun grant(vararg permissions: String) {
+            shadowOf(app).grantPermissions(*permissions)
+            // As when a permission prompt or the system settings close.
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED).moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+        }
+        compose.onNodeWithText("Set up automatic recording").assertExists()
+        grant(Manifest.permission.ACCESS_FINE_LOCATION)
+        compose.onNodeWithText("Set up automatic recording").assertExists()
+        grant(Manifest.permission.ACTIVITY_RECOGNITION)
+        compose.onNodeWithText("Allow location all the time").assertExists()
+        // The button must ask for the next step, and not again for the last one.
+        compose.onNodeWithText("Continue").performClick()
+        val asked = shadowOf(compose.activity).lastRequestedPermission
+        assertEquals(listOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), asked.requestedPermissions.toList())
+        grant(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        compose.onNodeWithText("Continue").assertDoesNotExist()
     }
 
     @Test fun `screens show the results`() {

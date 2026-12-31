@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -64,6 +65,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -162,13 +164,7 @@ private fun MapScreen(vm: MainViewModel) {
     val districts by vm.districts.collectAsStateWithLifecycle()
     var recenter by remember { mutableIntStateOf(0) }
     var naming by remember { mutableStateOf(false) }
-    var hasLocation by remember { mutableStateOf(false) }
-    var ready by remember { mutableStateOf(true) }
-    LifecycleResumeEffect(Unit) {
-        hasLocation = AutoRecord.hasForeground(context)
-        ready = AutoRecord.hasAll(context)
-        onPauseOrDispose { }
-    }
+    var permissions by rememberPermissions()
     BackHandler(mode != Mode.Browse || selected != null) {
         if (mode != Mode.Browse) vm.mode.value = Mode.Browse else vm.select(null)
     }
@@ -178,10 +174,10 @@ private fun MapScreen(vm: MainViewModel) {
     val region = remember(selected?.id) { selected?.region }
 
     Box(Modifier.fillMaxSize()) {
-        WalkMap(roads, walked, live, region, draft, hasLocation, recenter, vm::onView, vm::onTap, Modifier.fillMaxSize())
+        WalkMap(roads, walked, live, region, draft, permissions.location, recenter, vm::onView, vm::onTap, Modifier.fillMaxSize())
 
         Column(Modifier.statusBarsPadding().padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!ready) PermissionCard { hasLocation = AutoRecord.hasForeground(context); ready = AutoRecord.hasAll(context) }
+            if (!permissions.all) PermissionCard(permissions) { permissions = AutoRecord.permissions(context) }
             if (recording) Notice("Recording your walk")
             status?.let { Notice(it, busy = true) }
             when (mode) {
@@ -195,7 +191,7 @@ private fun MapScreen(vm: MainViewModel) {
             Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (hasLocation) SmallFloatingActionButton({ recenter++ }, Modifier.align(Alignment.End)) {
+            if (permissions.location) SmallFloatingActionButton({ recenter++ }, Modifier.align(Alignment.End)) {
                 Icon(Icons.Default.LocationOn, "Show my location")
             }
             val area = selected
@@ -250,31 +246,65 @@ private fun Notice(text: String, busy: Boolean = false) {
     }
 }
 
+/** The permissions as state, read again whenever the app comes back to the front. */
 @Composable
-private fun PermissionCard(onChange: () -> Unit) {
+internal fun rememberPermissions(): MutableState<Permissions> {
     val context = LocalContext.current
-    var asked by rememberSaveable { mutableStateOf(false) }
-    val background = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        AutoRecord.apply(context); asked = true; onChange()
+    val state = remember { mutableStateOf(AutoRecord.permissions(context)) }
+    LifecycleResumeEffect(Unit) {
+        state.value = AutoRecord.permissions(context)
+        onPauseOrDispose { }
     }
-    val foreground = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked = true; onChange() }
-    val step2 = AutoRecord.hasForeground(context)
+    return state
+}
+
+/** Asks for what [permissions] lacks, one step at a time. [onChange] must read them again. */
+@Composable
+internal fun PermissionCard(permissions: Permissions, onChange: () -> Unit) {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val background = permissions.foreground
+    val needed = when {
+        background -> listOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        else -> AutoRecord.foreground
+    }
+    // How often this step was answered without granting it.
+    var refused by rememberSaveable(background) { mutableIntStateOf(0) }
+
+    fun openSettings() = context.startActivity(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+    )
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        AutoRecord.apply(context)
+        val now = AutoRecord.permissions(context)
+        if (if (background) !now.background else !now.foreground) {
+            // After two refusals the system no longer asks, and only its settings page is left.
+            val missing = buildList {
+                if (background) add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                if (!now.location) add(Manifest.permission.ACCESS_FINE_LOCATION)
+                if (!now.activity) add(Manifest.permission.ACTIVITY_RECOGNITION)
+            }
+            val willAskAgain = activity != null && missing.any(activity::shouldShowRequestPermissionRationale)
+            if (refused > 0 && !willAskAgain) openSettings()
+            refused++
+        }
+        onChange()
+    }
+
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (step2) "Allow location all the time" else "Set up automatic recording", style = MaterialTheme.typography.titleMedium)
+            Text(if (background) "Allow location all the time" else "Set up automatic recording", style = MaterialTheme.typography.titleMedium)
             Text(
-                if (step2) "Walks start while the app is closed, so choose “Allow all the time” on the next screen. Your location stays on this phone and in your own backup."
+                if (background) "Walks start while the app is closed, so choose “Allow all the time” on the next screen. Your location stays on this phone and in your own backup."
                 else "Walk It All notices when you start walking and records the roads you take. It needs your precise location and physical activity.",
             )
+            if (!background && refused > 0) {
+                val missing = listOfNotNull("precise location".takeIf { !permissions.location }, "physical activity".takeIf { !permissions.activity })
+                Text("Still needed: ${missing.joinToString(" and ")}", color = MaterialTheme.colorScheme.error)
+            }
             Row {
-                Button({
-                    if (step2) background.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                    else foreground.launch(AutoRecord.foreground.toTypedArray())
-                }) { Text("Continue") }
-                // After two refusals the system no longer asks, and only its settings page is left.
-                if (asked) TextButton({
-                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                }) { Text("Open app settings") }
+                Button({ request.launch(needed.toTypedArray()) }) { Text("Continue") }
+                if (refused > 0) TextButton(::openSettings) { Text("Open app settings") }
             }
         }
     }
