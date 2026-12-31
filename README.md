@@ -6,8 +6,9 @@ district or draw an area to see what percentage of its streets you have covered.
 - **Records by itself.** Android tells the app when you start walking; only then does GPS come on. Recording
   stops after six minutes without movement, or when you get on a bike or into a vehicle.
 - **Counts by distance.** Walking half a street gives you half its length.
-- **Counts streets and footpaths.** Motorways, private roads, driveways, parking aisles and separately mapped
-  pavements are left out, since a pavement would count its street twice. The rules are in
+- **Counts streets and footpaths.** Motorways, slip roads, overpasses with a street-level road beside them, private
+  roads, driveways and parking aisles are left out. So are separately mapped pavements, which would count their
+  street twice. The rules are in
   [`RoadFilter.kt`](core/src/main/kotlin/dev/walkitall/core/RoadFilter.kt).
 - **Stays on your phone.** Walks, areas and road data are in a local database. Backup goes to a private folder
   in your own Google Drive.
