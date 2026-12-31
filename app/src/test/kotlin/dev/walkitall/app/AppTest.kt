@@ -136,6 +136,19 @@ class AppTest {
         assertEquals(listOf(3L), store.ways(square.cells()).map { it.id })
     }
 
+    @Test fun `update to the new road rules keeps walks and matches them again`() {
+        town()
+        store.addArea("Town", square)
+        val walk = record(500)
+        process()
+        store.onUpgrade(store.writableDatabase, 1, 2)
+        assertTrue(store.fetchedCells().isEmpty())
+        town() // the download that follows
+        process()
+        assertEquals(listOf(walk to Store.MATCHED), store.walks().map { it.id to it.state })
+        assertEquals(500.0, store.areas().single().stats!!.walkedMeters, 15.0)
+    }
+
     @Test fun `permission card follows what is granted`() {
         compose.setContent {
             var p by rememberPermissions()

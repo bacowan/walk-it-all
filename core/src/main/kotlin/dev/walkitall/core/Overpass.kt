@@ -56,14 +56,21 @@ object Overpass {
         return "[out:json][timeout:60];$type($id);out geom;"
     }
 
-    fun parseRoads(input: InputStream): List<Way> = read(input).mapNotNull { e ->
-        if (e.type != "way" || !RoadFilter.counts(e.tags)) return@mapNotNull null
-        val points = e.geometry.filterNotNull()
-        if (points.size != e.nodes.size || points.size < 2) return@mapNotNull null
-        Way(
-            e.id, e.tags["name"], e.tags.getValue("highway"), e.nodes.toLongArray(),
-            DoubleArray(points.size) { points[it].lat }, DoubleArray(points.size) { points[it].lon },
-        ).takeIf { it.length > 0 }
+    fun parseRoads(input: InputStream): List<Way> {
+        val roads = read(input).mapNotNull { e ->
+            if (e.type != "way") return@mapNotNull null
+            val counts = RoadFilter.counts(e.tags)
+            if (!counts && e.tags["highway"] !in RoadFilter.ramps) return@mapNotNull null
+            val points = e.geometry.filterNotNull()
+            if (points.size != e.nodes.size || points.size < 2) return@mapNotNull null
+            val way = Way(
+                e.id, e.tags["name"], e.tags.getValue("highway"), e.nodes.toLongArray(),
+                DoubleArray(points.size) { points[it].lat }, DoubleArray(points.size) { points[it].lon },
+            )
+            if (way.length > 0) Overpasses.Road(way, e.tags) to counts else null
+        }
+        val unwalkable = Overpasses.find(roads.map { it.first })
+        return roads.filter { (road, counts) -> counts && road.way.id !in unwalkable }.map { it.first.way }
     }
 
     /** Smallest first, since a tap most often means the neighbourhood and not the country. */
