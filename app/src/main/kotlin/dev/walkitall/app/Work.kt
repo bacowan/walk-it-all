@@ -1,7 +1,6 @@
 package dev.walkitall.app
 
 import android.content.Context
-import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -71,7 +70,7 @@ class ProcessWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 Work.backUp(app)
                 Result.success()
             } catch (e: IOException) {
-                Log.w("WalkItAll", "Road data not available", e)
+                Diagnostics.warn("Road data not available", e)
                 if (Work.ONLINE in tags) Result.retry() else {
                     Work.processWhenOnline(app)
                     Result.success()
@@ -83,10 +82,13 @@ class ProcessWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     }
 
     private suspend fun match(w: Walk) {
-        val tracks = TrackFilter.clean(store.fixes(w.id))
+        val timer = Diagnostics.Timer()
+        val fixes = store.fixes(w.id)
+        val tracks = TrackFilter.clean(fixes)
         val meters = tracks.sumOf(TrackFilter::length)
         // A new recording that went nowhere is someone pacing indoors.
         if (w.state == Store.TO_MATCH && w.meters == 0.0 && meters < MIN_WALK_METERS) {
+            Diagnostics.log("walk dropped as too short", "meters" to meters.toInt(), "readings" to fixes.size, "tracks" to tracks.size)
             store.deleteWalk(w.id, remember = false)
             return
         }
@@ -99,6 +101,10 @@ class ProcessWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             app.roads.ensure(cells)
             for ((way, iv) in MapMatcher.match(piece, RoadGraph(store.ways(cells)))) covered.merge(way, iv, Intervals::plus)
         }
+        Diagnostics.log(
+            "walk matched", "readings" to fixes.size, "used" to tracks.sumOf { it.size }, "tracks" to tracks.size,
+            "walkedM" to meters.toInt(), "coloredM" to covered.values.sumOf { it.length }.toInt(), "roads" to covered.size, "ms" to timer.ms,
+        )
         val points = tracks.flatten().map { LatLon(it.lat, it.lon) }
         store.putMatch(w.id, meters, if (points.isEmpty()) Bounds(0.0, 0.0, 0.0, 0.0) else Bounds.of(points), covered)
     }
@@ -108,8 +114,10 @@ class ProcessWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     }
 
     private suspend fun measureAreas() {
+        val timer = Diagnostics.Timer()
         val covered = store.coverage()
-        for (a in store.areas()) {
+        val areas = store.areas()
+        for (a in areas) {
             val cells = a.region.cells()
             app.roads.ensure(cells) { i, n -> app.progress.value = "Downloading roads in ${a.name} ($i of $n)" }
             val counter = AreaCounter(a.region)
@@ -118,6 +126,7 @@ class ProcessWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             val stats = counter.stats()
             if (stats != a.stats) store.putStats(a.id, stats)
         }
+        if (areas.isNotEmpty()) Diagnostics.log("areas measured", "areas" to areas.size, "ms" to timer.ms)
     }
 
     private companion object {
@@ -130,18 +139,23 @@ class ProcessWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val prefs = applicationContext.app.prefs
+        val timer = Diagnostics.Timer()
         return try {
             DriveBackup.sync(applicationContext)
+            Diagnostics.log("backed up", "ms" to timer.ms)
             Result.success()
         } catch (e: IOException) {
+            Diagnostics.warn("Backup failed, attempt $runAttemptCount", e)
             prefs.backupError = e.message ?: "No connection"
             if (runAttemptCount < 5) Result.retry() else Result.failure()
         } catch (e: CancellationException) { // is an IllegalStateException too
             throw e
         } catch (e: IllegalStateException) { // needs the user: see the message
+            Diagnostics.warn("Backup needs the user", e)
             prefs.backupError = e.message
             Result.failure()
         } catch (e: IllegalArgumentException) {
+            Diagnostics.warn("Backup unreadable", e)
             // Never overwrite a file that can't be understood: it may be the only copy.
             prefs.backupError = "The backup in Google Drive can't be read"
             Result.failure()

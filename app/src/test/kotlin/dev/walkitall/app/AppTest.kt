@@ -99,6 +99,17 @@ class AppTest {
         assertEquals(setOf(walk), store.export().deleted)
     }
 
+    @Test fun `diagnostic report tells how it went but not where`() {
+        town()
+        store.addArea("Secretville", square)
+        record(500)
+        process()
+        Diagnostics.warn("Something failed", IllegalArgumentException("near lat 51.50123 in Secretville"))
+        val report = Diagnostics.report(app).readText()
+        for (s in listOf("walk matched", "areas measured", "WARNING Something failed", "IllegalArgumentException", "walk=1")) assertTrue(s in report, "no $s")
+        for (s in listOf("51.5", "Secretville", "Street 1")) assertTrue(s !in report, "leaked $s")
+    }
+
     @Test fun `pacing indoors is not a walk`() {
         town()
         record(100)

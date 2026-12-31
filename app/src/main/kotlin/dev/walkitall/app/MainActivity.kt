@@ -3,11 +3,16 @@ package dev.walkitall.app
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.format.DateUtils
+import android.view.FrameMetrics
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -79,6 +84,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -86,13 +92,41 @@ import dev.walkitall.core.AreaStats
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { WalkItAllTheme { WalkItAllApp() } }
+    }
+
+    // How smoothly the screens draw. The map draws itself elsewhere and isn't counted.
+    private var frames = 0
+    private var slow = 0
+    private var frozen = 0
+    private val frameTimes = Window.OnFrameMetricsAvailableListener { _, m, _ ->
+        val ms = m.getMetric(FrameMetrics.TOTAL_DURATION) / 1_000_000
+        frames++
+        if (ms > 32) slow++
+        if (ms > 700) frozen++
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (Diagnostics.enabled) window.addOnFrameMetricsAvailableListener(frameTimes, Handler(Looper.getMainLooper()))
+    }
+
+    override fun onStop() {
+        if (Diagnostics.enabled) {
+            window.removeOnFrameMetricsAvailableListener(frameTimes)
+            val r = Runtime.getRuntime()
+            Diagnostics.log("app left", "frames" to frames, "slow" to slow, "frozen" to frozen, "memoryMB" to (r.totalMemory() - r.freeMemory()) / 1_000_000)
+            frames = 0; slow = 0; frozen = 0
+        }
+        super.onStop()
     }
 
     override fun onResume() {
@@ -475,8 +509,43 @@ internal fun SettingsScreen() {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text("Turning this on also restores walks and areas from an earlier backup.", style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
+        if (Diagnostics.enabled) {
+            DiagnosticsSection()
+            HorizontalDivider()
+        }
         About()
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun DiagnosticsSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var cleared by remember { mutableStateOf(false) }
+    Text("Diagnostics", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "This test version keeps a log of speed, warnings, crashes and recording. It includes when you walked, how far, and your phone model, " +
+            "but not where. Nothing is sent unless you share it.",
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton({
+            busy = true
+            scope.launch {
+                try {
+                    val file = withContext(Dispatchers.IO) { Diagnostics.report(context.app) }
+                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    send.clipData = ClipData.newRawUri(null, uri) // carries the permission through the chooser
+                    context.startActivity(Intent.createChooser(send, "Share diagnostic report"))
+                } finally {
+                    busy = false
+                }
+            }
+        }, enabled = !busy) { Text("Share report") }
+        TextButton({ Diagnostics.clear(); cleared = true }, enabled = !cleared) { Text(if (cleared) "Log cleared" else "Clear log") }
     }
 }
 

@@ -76,6 +76,12 @@ Roads and district outlines come from the public [Overpass API](https://overpass
 from [OpenFreeMap](https://openfreemap.org/). To fetch them, the app sends which map squares it needs and the
 places you tap. It never sends your tracks.
 
+### Diagnostics
+
+Test builds keep a log of speed, warnings, crashes and recording, which you can send with **Settings > Share
+report**. It leaves out positions and place names, and nothing is sent by itself. For a production build, set
+`walkitall.diagnostics=false` in `gradle.properties`.
+
 ### Known limits
 
 - The first minute or so of a walk can be missed, because Android takes that long to notice walking.
