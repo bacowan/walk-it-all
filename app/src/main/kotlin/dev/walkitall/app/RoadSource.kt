@@ -37,8 +37,12 @@ class RoadSource(private val store: Store) {
                     if (need.isNotEmpty()) {
                         onProgress(i + 1, blocks.size)
                         val b = Bounds.of(need.flatMap { listOf(LatLon(it.bounds.minLat, it.bounds.minLon), LatLon(it.bounds.maxLat, it.bounds.maxLon)) })
+                        val download = Diagnostics.Timer()
                         val ways = post(Overpass.roadsQuery(b), Overpass::parseRoads)
+                        val downloadMs = download.ms
+                        val save = Diagnostics.Timer()
                         store.putRoads(need, ways, System.currentTimeMillis())
+                        Diagnostics.log("roads downloaded", "cells" to need.size, "ways" to ways.size, "downloadMs" to downloadMs, "saveMs" to save.ms)
                         fetched = have + need
                     }
                 }
@@ -60,12 +64,15 @@ class RoadSource(private val store: Store) {
                 c.doOutput = true
                 c.setRequestProperty("User-Agent", "WalkItAllAndroidApp/1.0")
                 c.outputStream.use { it.write(("data=" + URLEncoder.encode(query, "UTF-8")).toByteArray()) }
-                when (val code = c.responseCode) {
+                val code = c.responseCode
+                if (code != 200) Diagnostics.log("map server refused", "code" to code, "attempt" to attempt)
+                when (code) {
                     200 -> return c.inputStream.buffered().use(parse)
                     429, 504 -> if (attempt == 3) throw IOException("The OpenStreetMap server is busy. Try again in a few minutes.")
                     else -> throw IOException("The OpenStreetMap server answered with error $code")
                 }
             } catch (e: Overpass.ServerException) {
+                Diagnostics.log("map server could not finish", "attempt" to attempt)
                 if (attempt == 3) throw IOException("The OpenStreetMap server could not finish the request", e)
             } catch (e: IllegalArgumentException) { // not the JSON that was asked for
                 throw IOException("The OpenStreetMap server sent an unreadable answer", e)

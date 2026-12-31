@@ -43,7 +43,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Walked stretches, as lines. */
     val walked = fromStore(emptyList<List<LatLon>>()) {
+        val timer = Diagnostics.Timer()
         store.walkedWays().flatMap { (w, iv) -> buildList { iv.forEach { s, e -> add(w.slice(s, e)) } } }
+            .also { Diagnostics.log("walked roads loaded", "lines" to it.size, "ms" to timer.ms) }
     }
 
     /** Roads in view, whether walked or not: walked stretches are drawn over them. */
@@ -76,7 +78,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val cells = Cell.covering(b).toSet()
-            suspend fun show() { roads.value = withContext(Dispatchers.IO) { store.ways(cells) }; shown = cells }
+            suspend fun show() {
+                val timer = Diagnostics.Timer()
+                roads.value = withContext(Dispatchers.IO) { store.ways(cells) }
+                shown = cells
+                Diagnostics.log("visible roads loaded", "cells" to cells.size, "ways" to roads.value.size, "ms" to timer.ms)
+            }
             if (cells != shown) show()
             if (zoom < DOWNLOAD_ZOOM) return@launch
             delay(800) // not while still moving about
@@ -85,6 +92,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 app.roads.ensure(cells) { _, _ -> fetched = true; busy.value = "Downloading roads" }
                 if (fetched) show()
             } catch (e: IOException) {
+                Diagnostics.warn("Visible roads not downloaded", e)
                 message.value = if (e is java.net.UnknownHostException) "Offline: new roads can't be downloaded" else e.message
             } finally {
                 if (fetched) busy.value = null
@@ -155,6 +163,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 block()
             } catch (e: IOException) {
+                Diagnostics.warn("Request failed", e)
                 message.value = if (e is java.net.UnknownHostException) "You seem to be offline" else e.message ?: "Connection failed"
             } finally {
                 busy.value = null

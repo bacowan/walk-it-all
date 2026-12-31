@@ -11,6 +11,11 @@ class App : Application() {
 
     /** What is happening in the background, for the progress strip; null when idle. */
     val progress = MutableStateFlow<String?>(null)
+
+    override fun onCreate() {
+        super.onCreate()
+        Diagnostics.start(this)
+    }
 }
 
 val Context.app get() = applicationContext as App
@@ -27,6 +32,9 @@ class Prefs(context: Context) {
     var lastBackup: Long
         get() = p.getLong("lastBackup", 0)
         set(v) = p.edit().putLong("lastBackup", v).apply()
+    var lastExitSeen: Long
+        get() = p.getLong("lastExitSeen", 0)
+        set(v) = p.edit().putLong("lastExitSeen", v).apply()
     var backupError: String?
         get() = p.getString("backupError", null)
         set(v) = p.edit().putString("backupError", v).apply()

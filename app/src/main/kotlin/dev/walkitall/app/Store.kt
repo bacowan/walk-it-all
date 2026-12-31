@@ -15,6 +15,7 @@ import dev.walkitall.core.LatLon
 import dev.walkitall.core.PackedFixes
 import dev.walkitall.core.Region
 import dev.walkitall.core.Way
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -219,6 +220,11 @@ class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 
         }
         changed()
     }
+
+    /** Sizes only, for diagnostics. */
+    fun counts(): String = listOf("way", "cell", "walk", "fix", "coverage", "area").joinToString { t ->
+        "$t=" + rows("SELECT COUNT(*) FROM $t") { it.getLong(0) }.single()
+    } + ", database=${File(readableDatabase.path!!).length() / 1024} KB"
 
     // Backup
 

@@ -15,7 +15,6 @@ import android.os.Build
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -88,7 +87,7 @@ object AutoRecord {
                 .setActivityTransition(ActivityTransition.ACTIVITY_TRANSITION_ENTER).build()
         }
         client.requestActivityTransitionUpdates(ActivityTransitionRequest(transitions), intent)
-            .addOnFailureListener { Log.w("WalkItAll", "Could not watch for walking", it) }
+            .addOnFailureListener { Diagnostics.warn("Could not watch for walking", it) }
     }
 }
 
@@ -96,6 +95,7 @@ class ActivityReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val latest = ActivityTransitionResult.extractResult(intent)?.transitionEvents?.lastOrNull() ?: return
         val age = SystemClock.elapsedRealtimeNanos() - latest.elapsedRealTimeNanos
+        Diagnostics.log("activity detected", "type" to latest.activityType, "secondsAgo" to TimeUnit.NANOSECONDS.toSeconds(age))
         if (age > TimeUnit.MINUTES.toNanos(10)) return
         val service = Intent(context, WalkService::class.java)
         when (latest.activityType) {
@@ -104,7 +104,7 @@ class ActivityReceiver : BroadcastReceiver() {
                 try {
                     ContextCompat.startForegroundService(context, service)
                 } catch (e: IllegalStateException) {
-                    Log.w("WalkItAll", "The system did not allow recording to start", e)
+                    Diagnostics.warn("The system did not allow recording to start", e)
                 }
             }
             else -> context.stopService(service)
@@ -126,6 +126,7 @@ class WalkService : Service() {
     private val client by lazy { LocationServices.getFusedLocationProviderClient(this) }
     private val incoming = Channel<Fix>(Channel.UNLIMITED)
     private var started = false
+    @Volatile private var stopReason = "other activity or system"
     private var anchor: Fix? = null
     @Volatile private var lastMoved = 0L
 
@@ -139,13 +140,14 @@ class WalkService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
+            stopReason = "button"
             stopSelf()
             return START_NOT_STICKY
         }
         try {
             ServiceCompat.startForeground(this, 1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         } catch (e: RuntimeException) { // permission withdrawn, or start not allowed
-            Log.w("WalkItAll", "Could not start recording", e)
+            Diagnostics.warn("Could not start recording", e)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -165,9 +167,21 @@ class WalkService : Service() {
         val app = app
         // Not in this service's scope: readings already received are written even as the service stops.
         CoroutineScope(Dispatchers.IO).launch {
+            val timer = Diagnostics.Timer()
+            val battery = Diagnostics.battery(app)
+            var good = 0
+            var poor = 0
+            var accuracy = 0.0
+            var longestGap = 0L
+            var last = 0L
+            Diagnostics.log("recording started", "battery" to battery)
             var walk: String? = null
             for (f in incoming) {
-                if (f.accuracy > TrackFilter.MAX_ACCURACY) continue
+                if (last != 0L) longestGap = maxOf(longestGap, f.time - last)
+                last = f.time
+                if (f.accuracy > TrackFilter.MAX_ACCURACY) { poor++; continue }
+                good++
+                accuracy += f.accuracy
                 val id = walk ?: app.store.startWalk(f.time).also { walk = it }
                 app.store.addFix(id, f)
                 live.update { it + f }
@@ -177,6 +191,11 @@ class WalkService : Service() {
                     lastMoved = SystemClock.elapsedRealtime()
                 }
             }
+            Diagnostics.log(
+                "recording stopped", "reason" to stopReason, "minutes" to timer.ms / 60_000, "readings" to good, "poorReadings" to poor,
+                "averageAccuracyM" to if (good == 0) "none" else (accuracy / good).toInt(), "longestGapS" to longestGap / 1000,
+                "battery" to "$battery>${Diagnostics.battery(app)}",
+            )
             walk?.let(app.store::finishWalks)
             recording.value = false
             live.value = emptyList()
@@ -184,6 +203,7 @@ class WalkService : Service() {
         }
         scope.launch {
             while (SystemClock.elapsedRealtime() - lastMoved < IDLE_MS) delay(30_000)
+            stopReason = "stood still"
             stopSelf()
         }
     }
