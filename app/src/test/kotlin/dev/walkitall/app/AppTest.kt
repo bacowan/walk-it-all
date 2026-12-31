@@ -5,10 +5,17 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -160,10 +167,16 @@ class AppTest {
         process()
         val vm = MainViewModel(app)
         vm.select(store.areas().single().id)
+        var dark by mutableStateOf(false)
         compose.setContent {
-            MaterialTheme {
+            WalkItAllTheme(dark) {
                 Surface {
                     Column {
+                        MapCredit()
+                        Row {
+                            SmallFloatingActionButton({}) { Icon(Icons.Default.LocationOn, null) }
+                            FilledTonalButton({}) { Text("Pick district") }
+                        }
                         AreaCard(store.areas().single(), vm)
                         WalksScreen(vm)
                         SettingsScreen()
@@ -175,10 +188,14 @@ class AppTest {
         compose.onNodeWithText("Back up to Google Drive").assertExists()
         // Set WALKITALL_SHOTS to a folder to look at the result.
         System.getenv("WALKITALL_SHOTS")?.let { dir ->
-            val v = compose.activity.window.decorView
-            val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
-            compose.runOnUiThread { v.draw(Canvas(b)) }
-            File(dir, "screens.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            for (name in listOf("light", "dark")) {
+                dark = name == "dark"
+                compose.waitForIdle()
+                val v = compose.activity.window.decorView
+                val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+                compose.runOnUiThread { v.draw(Canvas(b)) }
+                File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
         }
     }
 }

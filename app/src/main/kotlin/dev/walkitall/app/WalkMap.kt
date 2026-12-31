@@ -36,6 +36,7 @@ import org.maplibre.android.style.expressions.Expression.stop
 import org.maplibre.android.style.expressions.Expression.zoom
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
+import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.circleColor
@@ -47,6 +48,7 @@ import org.maplibre.android.style.layers.PropertyFactory.lineColor
 import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
 import org.maplibre.android.style.layers.PropertyFactory.lineJoin
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Geometry
 import org.maplibre.geojson.LineString
@@ -108,6 +110,9 @@ fun WalkMap(
         view.getMapAsync { m ->
             m.uiSettings.isRotateGesturesEnabled = false
             m.uiSettings.isTiltGesturesEnabled = false
+            // MapCredit shows the credit instead, where the controls can't cover it.
+            m.uiSettings.isAttributionEnabled = false
+            m.uiSettings.isLogoEnabled = false
             fun report() {
                 val b = m.projection.visibleRegion.latLngBounds
                 currentOnView(Bounds(b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast), m.cameraPosition.zoom)
@@ -158,14 +163,19 @@ private fun addLayers(s: Style) {
         lineColor(color), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
         lineWidth(interpolate(exponential(1.5f), zoom(), stop(10, 0.8f * scale), stop(14, 2f * scale), stop(18, 8f * scale))),
     )
-    s.addLayer(FillLayer("area-fill", "area").withProperties(fillColor(AREA_COLOR), fillOpacity(0.06f)))
-    s.addLayer(FillLayer("draft-fill", "draft").withProperties(fillColor(AREA_COLOR), fillOpacity(0.12f)))
-    s.addLayer(line("roads-line", "roads", ROAD_COLOR, 1f))
-    s.addLayer(line("walked-line", "walked", WALKED_COLOR, 1.5f))
-    s.addLayer(LineLayer("area-line", "area").withProperties(lineColor(AREA_COLOR), lineWidth(2.5f)))
-    s.addLayer(LineLayer("draft-line", "draft").withProperties(lineColor(AREA_COLOR), lineWidth(2.5f), lineDasharray(arrayOf(2f, 1.5f))))
+    // The style's labels come last, so going under the first keeps every name and road number readable.
+    val firstLabel = s.layers.firstOrNull { it is SymbolLayer }?.id
+    fun add(layer: Layer) = if (firstLabel == null) s.addLayer(layer) else s.addLayerBelow(layer, firstLabel)
+
+    add(FillLayer("area-fill", "area").withProperties(fillColor(AREA_COLOR), fillOpacity(0.06f)))
+    add(FillLayer("draft-fill", "draft").withProperties(fillColor(AREA_COLOR), fillOpacity(0.12f)))
+    add(line("roads-line", "roads", ROAD_COLOR, 1f))
+    add(line("walked-line", "walked", WALKED_COLOR, 1.5f))
+    add(LineLayer("area-line", "area").withProperties(lineColor(AREA_COLOR), lineWidth(2.5f)))
+    add(LineLayer("draft-line", "draft").withProperties(lineColor(AREA_COLOR), lineWidth(2.5f), lineDasharray(arrayOf(2f, 1.5f))))
+    add(LineLayer("live-line", "live").withProperties(lineColor(AREA_COLOR), lineWidth(4f), lineDasharray(arrayOf(1f, 1f))))
+    // The corners being drawn stay on top: they are what the user is working on.
     s.addLayer(CircleLayer("corners-dots", "corners").withProperties(circleColor(AREA_COLOR), circleRadius(5f)))
-    s.addLayer(LineLayer("live-line", "live").withProperties(lineColor(AREA_COLOR), lineWidth(4f), lineDasharray(arrayOf(1f, 1f))))
 }
 
 private suspend fun Style.set(source: String, build: () -> Geometry) {

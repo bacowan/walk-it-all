@@ -2,6 +2,7 @@ package dev.walkitall.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -15,8 +16,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -61,8 +63,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -92,15 +92,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            val accent = Color(0xFFB84300)
-            val colors = if (isSystemInDarkTheme()) {
-                darkColorScheme(primary = Color(0xFFFFB693), secondaryContainer = Color(0xFF5C4032))
-            } else {
-                lightColorScheme(primary = accent, secondaryContainer = Color(0xFFFFDBCB))
-            }
-            MaterialTheme(colors) { WalkItAllApp() }
-        }
+        setContent { WalkItAllTheme { WalkItAllApp() } }
     }
 
     override fun onResume() {
@@ -191,8 +183,11 @@ private fun MapScreen(vm: MainViewModel) {
             Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (permissions.location) SmallFloatingActionButton({ recenter++ }, Modifier.align(Alignment.End)) {
-                Icon(Icons.Default.LocationOn, "Show my location")
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+                MapCredit(Modifier.weight(1f, fill = false))
+                if (permissions.location) SmallFloatingActionButton({ recenter++ }) {
+                    Icon(Icons.Default.LocationOn, "Show my location")
+                }
             }
             val area = selected
             when {
@@ -229,6 +224,27 @@ private fun MapScreen(vm: MainViewModel) {
             },
         )
     }
+}
+
+/** The credit that the map's licences require. It stands above the controls, so that nothing covers it. */
+@Composable
+internal fun MapCredit(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Text(
+        "© OpenStreetMap · © OpenMapTiles · OpenFreeMap",
+        modifier
+            // The map is light whatever the theme, so these colours are fixed.
+            .background(Color.White.copy(alpha = 0.8f), RoundedCornerShape(4.dp))
+            .clickable {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org/copyright")))
+                } catch (_: ActivityNotFoundException) { // no browser
+                }
+            }
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        color = Color(0xFF333333),
+        style = MaterialTheme.typography.labelSmall,
+    )
 }
 
 @Composable
