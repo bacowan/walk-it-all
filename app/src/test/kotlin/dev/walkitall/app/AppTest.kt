@@ -163,12 +163,34 @@ class AppTest {
         store.addArea("Town", square)
         val walk = record(500)
         process()
-        store.onUpgrade(store.writableDatabase, 1, 2)
+        // The table as it was before.
+        store.writableDatabase.execSQL("DROP TABLE way")
+        store.writableDatabase.execSQL("CREATE TABLE way(id INTEGER PRIMARY KEY, name TEXT, kind TEXT NOT NULL, geom BLOB NOT NULL)")
+        store.onUpgrade(store.writableDatabase, 2, 3)
         assertTrue(store.fetchedCells().isEmpty())
         town() // the download that follows
         process()
         assertEquals(listOf(walk to Store.MATCHED), store.walks().map { it.id to it.state })
         assertEquals(500.0, store.areas().single().stats!!.walkedMeters, 15.0)
+    }
+
+    @Test fun `walking one side of a divided road is enough`() {
+        fun side(id: Long, a: LatLon, b: LatLon) = Way(
+            id, "High Road", "primary", longArrayOf(id * 10, id * 10 + 1), doubleArrayOf(a.lat, b.lat), doubleArrayOf(a.lon, b.lon), oneway = 1,
+        )
+        store.putRoads(
+            Cell.covering(square.bounds.padded(3000.0)), listOf(side(1, at(0.0, 0.0), at(1000.0, 0.0)), side(2, at(1000.0, 30.0), at(0.0, 30.0))), 1,
+        )
+        store.addArea("Town", square)
+        val walk = record(500)
+        process()
+        val s = store.areas().single().stats!!
+        assertEquals(1000.0, s.totalMeters, 2.0)
+        assertEquals(500.0, s.walkedMeters, 15.0)
+        for ((way, covered) in store.walkedWays()) assertEquals(500.0, covered.length, 20.0, "way ${way.id}")
+        assertEquals(2, store.walkedWays().size)
+        store.deleteWalk(walk, remember = true)
+        assertTrue(store.walkedWays().isEmpty())
     }
 
     @Test fun `permission card follows what is granted`() {

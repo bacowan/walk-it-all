@@ -17,12 +17,7 @@ internal object Overpasses {
         val raised = tags["bridge"].let { it != null && it != "no" } || tags["tunnel"].let { it != null && it != "no" }
         val suspect = highway in setOf("trunk", "primary", "secondary") && !RoadFilter.welcomesWalkers(tags)
 
-        /** 1 or -1 for traffic along or against the way's direction, and 0 for both. */
-        val oneway = when (tags["oneway"]) {
-            "yes", "true", "1" -> 1
-            "-1", "reverse" -> -1
-            else -> 0
-        }
+        val oneway = way.oneway
         val ends = listOf(way.nodes.first(), way.nodes.last())
     }
 

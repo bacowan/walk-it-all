@@ -12,6 +12,11 @@ class Intervals private constructor(val flat: DoubleArray) {
         for (i in flat.indices step 2) block(flat[i], flat[i + 1])
     }
 
+    operator fun contains(m: Double): Boolean {
+        forEach { s, e -> if (m in s..e) return true }
+        return false
+    }
+
     operator fun plus(other: Intervals): Intervals = when {
         isEmpty -> other
         other.isEmpty -> this

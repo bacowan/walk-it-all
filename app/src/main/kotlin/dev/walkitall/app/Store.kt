@@ -27,7 +27,7 @@ data class Walk(val id: String, val start: Long, val end: Long, val meters: Doub
 data class Area(val id: String, val name: String, val created: Long, val region: Region, val stats: AreaStats?)
 
 /** The local database. Call it off the main thread. */
-class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 2) {
+class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 3) {
     /** Goes up whenever walks, coverage or areas change. */
     val version = MutableStateFlow(0)
     private fun changed() = version.update { it + 1 }
@@ -38,7 +38,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 
 
     override fun onCreate(db: SQLiteDatabase) {
         // OpenStreetMap data: can be downloaded again.
-        db.execSQL("CREATE TABLE way(id INTEGER PRIMARY KEY, name TEXT, kind TEXT NOT NULL, geom BLOB NOT NULL)")
+        db.execSQL(CREATE_WAY)
         db.execSQL("CREATE TABLE way_cell(cell INTEGER NOT NULL, way INTEGER NOT NULL, PRIMARY KEY(cell, way)) WITHOUT ROWID")
         db.execSQL("CREATE INDEX way_cell_way ON way_cell(way)")
         db.execSQL("CREATE TABLE cell(id INTEGER PRIMARY KEY, fetched INTEGER NOT NULL)")
@@ -56,8 +56,13 @@ class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
-        // 2: which roads count has changed, so download them again and match the walks to them.
-        if (old < 2) forgetRoads(db)
+        // 2: which roads count has changed. 3: roads have a direction and a number.
+        // Either way, download them again and match the walks to them.
+        if (old < 3) {
+            forgetRoads(db)
+            db.execSQL("DROP TABLE way")
+            db.execSQL(CREATE_WAY)
+        }
     }
 
     private fun forgetRoads(db: SQLiteDatabase) {
@@ -89,7 +94,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 
         for (c in cells) db.delete("way_cell", "cell = ${c.key}", null)
         for (w in ways) {
             val v = ContentValues().apply {
-                put("id", w.id); put("name", w.name); put("kind", w.kind); put("geom", packWay(w))
+                put("id", w.id); put("name", w.name); put("kind", w.kind); put("geom", packWay(w)); put("oneway", w.oneway); put("ref", w.ref)
             }
             db.insertWithOnConflict("way", null, v, SQLiteDatabase.CONFLICT_REPLACE)
             for (c in Cell.touching(w)) db.execSQL("INSERT OR IGNORE INTO way_cell VALUES(${c.key}, ${w.id})")
@@ -109,8 +114,17 @@ class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 
     }
 
     fun ways(cell: Cell): List<Way> = rows(
-        "SELECT way.id, name, kind, geom FROM way_cell JOIN way ON way.id = way_cell.way WHERE cell = ?", cell.key, map = ::readWay,
+        "SELECT $WAY_COLUMNS FROM way_cell JOIN way ON way.id = way_cell.way WHERE cell = ?", cell.key, map = ::readWay,
     )
+
+    /** Only the one-way roads, which are what divided roads are made of. */
+    fun oneWays(cells: Collection<Cell>): List<Way> {
+        val seen = HashSet<Long>()
+        return cells.flatMap { c ->
+            rows("SELECT $WAY_COLUMNS FROM way_cell JOIN way ON way.id = way_cell.way WHERE cell = ? AND oneway != 0", c.key, map = ::readWay)
+                .filter { seen.add(it.id) }
+        }
+    }
 
     fun ways(cells: Collection<Cell>): List<Way> {
         val seen = HashSet<Long>()
@@ -184,7 +198,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 
     /** Every way with some coverage, and that coverage. */
     fun walkedWays(): List<Pair<Way, Intervals>> {
         val covered = coverage()
-        return rows("SELECT id, name, kind, geom FROM way WHERE id IN (SELECT way FROM coverage)", map = ::readWay)
+        return rows("SELECT $WAY_COLUMNS FROM way WHERE id IN (SELECT way FROM coverage)", map = ::readWay)
             .mapNotNull { w -> covered[w.id]?.let { w to it.tidied(w.length) } }
     }
 
@@ -276,7 +290,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 
             for (i in 0 until w.size) b.putLong(w.nodes[i]).putDouble(w.lat[i]).putDouble(w.lon[i])
         }.array()
 
-        /** Columns: id, name, kind, geom. */
+        private const val CREATE_WAY = "CREATE TABLE way(id INTEGER PRIMARY KEY, name TEXT, kind TEXT NOT NULL, geom BLOB NOT NULL, " +
+            "oneway INTEGER NOT NULL, ref TEXT)"
+
+        private const val WAY_COLUMNS = "way.id, name, kind, geom, oneway, ref"
+
+        /** Takes [WAY_COLUMNS]. */
         private fun readWay(c: Cursor): Way {
             val blob = c.getBlob(3)
             val b = ByteBuffer.wrap(blob)
@@ -285,7 +304,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 
             val lat = DoubleArray(n)
             val lon = DoubleArray(n)
             for (i in 0 until n) { nodes[i] = b.getLong(); lat[i] = b.getDouble(); lon[i] = b.getDouble() }
-            return Way(c.getLong(0), c.getString(1), c.getString(2), nodes, lat, lon)
+            return Way(c.getLong(0), c.getString(1), c.getString(2), nodes, lat, lon, c.getInt(4), c.getString(5))
         }
 
         // Fixed-point, because a long boundary as doubles could outgrow the 2 MB limit on a row.

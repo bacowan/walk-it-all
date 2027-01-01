@@ -66,11 +66,22 @@ object Overpass {
             val way = Way(
                 e.id, e.tags["name"], e.tags.getValue("highway"), e.nodes.toLongArray(),
                 DoubleArray(points.size) { points[it].lat }, DoubleArray(points.size) { points[it].lon },
+                oneway(e.tags), e.tags["ref"],
             )
             if (way.length > 0) Overpasses.Road(way, e.tags) to counts else null
         }
         val unwalkable = Overpasses.find(roads.map { it.first })
         return roads.filter { (road, counts) -> counts && road.way.id !in unwalkable }.map { it.first.way }
+    }
+
+    private fun oneway(tags: Map<String, String>): Int = when {
+        // Opposite sides of a roundabout are not two sides of one road.
+        tags["junction"] in setOf("roundabout", "circular") -> 0
+        else -> when (tags["oneway"]) {
+            "yes", "true", "1" -> 1
+            "-1", "reverse" -> -1
+            else -> 0
+        }
     }
 
     /** Smallest first, since a tap most often means the neighbourhood and not the country. */

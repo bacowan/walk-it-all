@@ -43,6 +43,10 @@ class Way(
     val nodes: LongArray,
     val lat: DoubleArray,
     val lon: DoubleArray,
+    /** 1 or -1 for traffic along or against the way's direction, and 0 for both. */
+    val oneway: Int = 0,
+    /** The road's number. */
+    val ref: String? = null,
 ) {
     val size get() = nodes.size
 
@@ -65,7 +69,7 @@ class Way(
         add(pointAt(to))
     }
 
-    private fun segmentAt(m: Double): Int {
+    internal fun segmentAt(m: Double): Int {
         val i = along.binarySearch(m).let { if (it >= 0) it else -it - 2 }
         return i.coerceIn(0, size - 2)
     }

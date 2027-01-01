@@ -116,10 +116,12 @@ class AreaCounter(private val region: Region) {
     private var total = 0.0
     private var walked = 0.0
 
-    fun add(way: Way, covered: Intervals?) {
+    /** [divided] is where the road's other side is a way of its own: each then counts for half. */
+    fun add(way: Way, covered: Intervals?, divided: Intervals = Intervals.EMPTY) {
         val inside = region.clip(way)
-        total += inside.length
-        if (covered != null) walked += (inside intersect covered).length
+        fun length(i: Intervals) = i.length - (i intersect divided).length / 2
+        total += length(inside)
+        if (covered != null) walked += length(inside intersect covered)
     }
 
     fun stats() = AreaStats(total, walked)
