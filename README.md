@@ -4,7 +4,8 @@ An Android app that colours in the streets you have walked. Streets you have not
 district or draw an area to see what percentage of its streets you have covered.
 
 - **Records by itself.** Android tells the app when you start walking; only then does GPS come on. Recording
-  stops after six minutes without movement, or when you get on a bike or into a vehicle.
+  stops after six minutes without movement, after two if you never really set off, or when you get on a bike
+  or into a vehicle.
 - **Counts by distance.** Walking half a street gives you half its length.
 - **Counts streets and footpaths.** Motorways, slip roads, overpasses with a street-level road beside them, private
   roads, driveways and parking aisles are left out. So are separately mapped pavements, which would count their

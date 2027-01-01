@@ -29,8 +29,8 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import dev.walkitall.core.Fix
+import dev.walkitall.core.StopRule
 import dev.walkitall.core.TrackFilter
-import dev.walkitall.core.distance
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -127,8 +127,7 @@ class WalkService : Service() {
     private val incoming = Channel<Fix>(Channel.UNLIMITED)
     private var started = false
     @Volatile private var stopReason = "other activity or system"
-    private var anchor: Fix? = null
-    @Volatile private var lastMoved = 0L
+    private lateinit var stopRule: StopRule
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(r: LocationResult) {
@@ -151,14 +150,14 @@ class WalkService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!started) begin()
+        if (!started) begin() else stopRule.walkingDetected(SystemClock.elapsedRealtime())
         return START_STICKY // if the system kills the app during a walk, the rest is still recorded
     }
 
     @SuppressLint("MissingPermission")
     private fun begin() {
         started = true
-        lastMoved = SystemClock.elapsedRealtime()
+        stopRule = StopRule(SystemClock.elapsedRealtime())
         live.value = emptyList()
         recording.value = true
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5_000)
@@ -185,11 +184,7 @@ class WalkService : Service() {
                 val id = walk ?: app.store.startWalk(f.time).also { walk = it }
                 app.store.addFix(id, f)
                 live.update { it + f }
-                val a = anchor
-                if (a == null || distance(a.lat, a.lon, f.lat, f.lon) > 25) {
-                    anchor = f
-                    lastMoved = SystemClock.elapsedRealtime()
-                }
+                stopRule.reading(f, SystemClock.elapsedRealtime())
             }
             Diagnostics.log(
                 "recording stopped", "reason" to stopReason, "minutes" to timer.ms / 60_000, "readings" to good, "poorReadings" to poor,
@@ -202,8 +197,11 @@ class WalkService : Service() {
             Work.process(app)
         }
         scope.launch {
-            while (SystemClock.elapsedRealtime() - lastMoved < IDLE_MS) delay(30_000)
-            stopReason = "stood still"
+            while (true) {
+                delay(10_000)
+                stopReason = stopRule.reasonToStop(SystemClock.elapsedRealtime()) ?: continue
+                break
+            }
             stopSelf()
         }
     }
@@ -232,7 +230,6 @@ class WalkService : Service() {
 
     companion object {
         private const val STOP = "stop"
-        private val IDLE_MS = TimeUnit.MINUTES.toMillis(6)
 
         val recording = MutableStateFlow(false)
 
