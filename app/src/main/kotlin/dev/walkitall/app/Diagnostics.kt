@@ -2,17 +2,21 @@ package dev.walkitall.app
 
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
+import android.content.ContentValues
 import android.content.Context
 import android.os.BatteryManager
 import android.os.Build
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.util.Log
 import dev.walkitall.core.Redact
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -102,23 +106,47 @@ object Diagnostics {
         exits.maxOfOrNull { it.timestamp }?.let { app.prefs.lastExitSeen = maxOf(seen, it) }
     }
 
-    /** Writes the report to share. Call it off the main thread. */
-    fun report(app: App): File {
-        val out = File(app.cacheDir, "reports").apply { mkdirs() }.resolve("walk-it-all-report.txt")
+    /** Saves the report in the phone's Downloads folder and returns its file name. Call it off the main thread. */
+    fun saveReport(app: App): String {
+        val name = "walk-it-all-report-${SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.ROOT).format(Date())}.txt"
+        val resolver = app.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+            put(MediaStore.Downloads.IS_PENDING, 1) // hidden from other apps until it is complete
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("No Downloads folder")
+        try {
+            (resolver.openOutputStream(uri) ?: throw IOException("Downloads can't be written")).use { writeReport(app, it) }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        } catch (e: IOException) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+        return name
+    }
+
+    fun writeReport(app: App, out: OutputStream) {
         val memory = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        io.submit {
-            out.bufferedWriter().use { w ->
+        // Built on the log's own thread, so that everything logged so far is in it.
+        val built = io.submit<String> {
+            StringBuilder().also { w ->
                 w.appendLine("Walk It All ${BuildConfig.VERSION_NAME}, ${stamp.format(Date())}")
                 w.appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (${Build.VERSION.SDK_INT}), ${memory.totalMem / 1_000_000} MB memory")
                 w.appendLine("permissions: ${AutoRecord.permissions(app)}, auto-record: ${app.prefs.autoRecord}, backup: ${app.prefs.backupOn}")
                 w.appendLine("data: ${app.store.counts()}")
                 w.appendLine("\n== Log ==")
-                for (f in listOf(previous, current)) if (f.exists()) f.forEachLine(action = w::appendLine)
+                for (f in listOf(previous, current)) if (f.exists()) f.forEachLine { w.appendLine(it) }
                 w.appendLine("\n== System warnings since the app started ==")
-                systemWarnings().forEach(w::appendLine)
-            }
-        }.get()
-        return out
+                systemWarnings().forEach { w.appendLine(it) }
+            }.toString()
+        }
+        val text = try {
+            built.get()
+        } catch (e: ExecutionException) {
+            throw IOException("The report could not be put together", e)
+        }
+        out.write(text.toByteArray())
     }
 
     /** An app can read its own part of the system log, where the map library and Android report trouble. */

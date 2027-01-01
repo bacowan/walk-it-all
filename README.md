@@ -78,8 +78,8 @@ places you tap. It never sends your tracks.
 
 ### Diagnostics
 
-Test builds keep a log of speed, warnings, crashes and recording, which you can send with **Settings > Share
-report**. It leaves out positions and place names, and nothing is sent by itself. For a production build, set
+Test builds keep a log of speed, warnings, crashes and recording, which **Settings > Download report**
+saves in the phone's Downloads folder. It leaves out positions and place names, and nothing is sent by itself. For a production build, set
 `walkitall.diagnostics=false` in `gradle.properties`.
 
 ### Known limits

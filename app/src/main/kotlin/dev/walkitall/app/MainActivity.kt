@@ -3,7 +3,6 @@ package dev.walkitall.app
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -84,7 +83,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -524,29 +522,29 @@ private fun DiagnosticsSection() {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var cleared by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
     Text("Diagnostics", style = MaterialTheme.typography.titleMedium)
     Text(
         "This test version keeps a log of speed, warnings, crashes and recording. It includes when you walked, how far, and your phone model, " +
-            "but not where. Nothing is sent unless you share it.",
+            "but not where. It stays on this phone unless you send the report to someone.",
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilledTonalButton({
             busy = true
+            result = null
             scope.launch {
-                try {
-                    val file = withContext(Dispatchers.IO) { Diagnostics.report(context.app) }
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    send.clipData = ClipData.newRawUri(null, uri) // carries the permission through the chooser
-                    context.startActivity(Intent.createChooser(send, "Share diagnostic report"))
-                } finally {
-                    busy = false
+                result = try {
+                    "Saved in Downloads as ${withContext(Dispatchers.IO) { Diagnostics.saveReport(context.app) }}"
+                } catch (e: IOException) {
+                    Diagnostics.warn("Report not saved", e)
+                    "The report could not be saved. Check that the phone has free space."
                 }
+                busy = false
             }
-        }, enabled = !busy) { Text("Share report") }
+        }, enabled = !busy) { Text("Download report") }
         TextButton({ Diagnostics.clear(); cleared = true }, enabled = !cleared) { Text(if (cleared) "Log cleared" else "Clear log") }
     }
+    result?.let { Text(it) }
 }
 
 @Composable
