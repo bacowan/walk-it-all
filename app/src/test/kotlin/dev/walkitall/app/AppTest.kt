@@ -30,6 +30,9 @@ import dev.walkitall.core.LatLon
 import dev.walkitall.core.METERS_PER_DEGREE
 import dev.walkitall.core.Region
 import dev.walkitall.core.Way
+import android.net.Uri
+import android.provider.MediaStore
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.cos
 import kotlin.test.assertEquals
@@ -105,9 +108,17 @@ class AppTest {
         record(500)
         process()
         Diagnostics.warn("Something failed", IllegalArgumentException("near lat 51.50123 in Secretville"))
-        val report = Diagnostics.report(app).readText()
+        val report = ByteArrayOutputStream().also { Diagnostics.writeReport(app, it) }.toString()
         for (s in listOf("walk matched", "areas measured", "WARNING Something failed", "IllegalArgumentException", "walk=1")) assertTrue(s in report, "no $s")
         for (s in listOf("51.5", "Secretville", "Street 1")) assertTrue(s !in report, "leaked $s")
+    }
+
+    @Test fun `report is saved in Downloads`() {
+        val file = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "1"), file)
+        val name = Diagnostics.saveReport(app)
+        assertTrue(name.startsWith("walk-it-all-report-") && name.endsWith(".txt"), name)
+        assertTrue("== Log ==" in file.toString())
     }
 
     @Test fun `pacing indoors is not a walk`() {
