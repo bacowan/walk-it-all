@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import dev.walkitall.core.AreaCounter
 import dev.walkitall.core.Bounds
 import dev.walkitall.core.Cell
+import dev.walkitall.core.DividedRoads
 import dev.walkitall.core.Fix
 import dev.walkitall.core.Intervals
 import dev.walkitall.core.LatLon
@@ -94,17 +95,23 @@ class ProcessWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
         app.progress.value = "Matching your walk to the map"
         val covered = HashMap<Long, Intervals>()
+        val otherSides = HashMap<Long, Intervals>()
         // In pieces, so that a day-long walk need not hold all its roads in memory. One reading is shared.
         for (track in tracks) for (piece in track.windowed(PIECE, PIECE - 1, partialWindows = true)) {
             if (piece.size < 2) continue
             val cells = cellsAlong(piece)
             app.roads.ensure(cells)
-            for ((way, iv) in MapMatcher.match(piece, RoadGraph(store.ways(cells)))) covered.merge(way, iv, Intervals::plus)
+            val ways = store.ways(cells)
+            val matched = MapMatcher.match(piece, RoadGraph(ways))
+            for ((way, iv) in matched) covered.merge(way, iv, Intervals::plus)
+            for ((way, iv) in DividedRoads(ways).otherSides(matched)) otherSides.merge(way, iv, Intervals::plus)
         }
         Diagnostics.log(
             "walk matched", "readings" to fixes.size, "used" to tracks.sumOf { it.size }, "tracks" to tracks.size,
-            "walkedM" to meters.toInt(), "coloredM" to covered.values.sumOf { it.length }.toInt(), "roads" to covered.size, "ms" to timer.ms,
+            "walkedM" to meters.toInt(), "coloredM" to covered.values.sumOf { it.length }.toInt(), "roads" to covered.size,
+            "otherSidesM" to otherSides.values.sumOf { it.length }.toInt(), "ms" to timer.ms,
         )
+        for ((way, iv) in otherSides) covered.merge(way, iv, Intervals::plus)
         val points = tracks.flatten().map { LatLon(it.lat, it.lon) }
         store.putMatch(w.id, meters, if (points.isEmpty()) Bounds(0.0, 0.0, 0.0, 0.0) else Bounds.of(points), covered)
     }
@@ -121,8 +128,9 @@ class ProcessWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             val cells = a.region.cells()
             app.roads.ensure(cells) { i, n -> app.progress.value = "Downloading roads in ${a.name} ($i of $n)" }
             val counter = AreaCounter(a.region)
+            val divided = DividedRoads(store.oneWays(cells))
             val seen = HashSet<Long>()
-            for (c in cells) for (way in store.ways(c)) if (seen.add(way.id)) counter.add(way, covered[way.id]?.tidied(way.length))
+            for (c in cells) for (way in store.ways(c)) if (seen.add(way.id)) counter.add(way, covered[way.id]?.tidied(way.length), divided.divided(way))
             val stats = counter.stats()
             if (stats != a.stats) store.putStats(a.id, stats)
         }

@@ -4,8 +4,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class OverpassesTest {
-    private fun road(id: Long, tags: String, vararg p: Triple<Long, Double, Double>) =
-        Overpasses.Road(Town.way(id, *p), tags.split(" ").associate { it.substringBefore('=') to it.substringAfter('=') })
+    private fun road(id: Long, tags: String, vararg p: Triple<Long, Double, Double>): Overpasses.Road {
+        val w = Town.way(id, *p)
+        val oneway = if ("oneway=yes" in tags) 1 else 0
+        return Overpasses.Road(
+            Way(w.id, w.name, w.kind, w.nodes, w.lat, w.lon, oneway), tags.split(" ").associate { it.substringBefore('=') to it.substringAfter('=') },
+        )
+    }
 
     private fun n(id: Long, x: Double, y: Double) = Triple(id, x, y)
 
