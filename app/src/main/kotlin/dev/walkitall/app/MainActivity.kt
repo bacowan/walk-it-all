@@ -555,6 +555,7 @@ private fun ColumnScope.About() {
         "To fetch roads and districts, the app sends the map squares around your walks, the part of the map you look at, and places you tap to the " +
             "public OpenStreetMap servers. Your recorded tracks are never sent there.",
     )
+    Text("Walk It All ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
