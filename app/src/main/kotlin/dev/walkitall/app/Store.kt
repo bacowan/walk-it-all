@@ -27,7 +27,7 @@ data class Walk(val id: String, val start: Long, val end: Long, val meters: Doub
 data class Area(val id: String, val name: String, val created: Long, val region: Region, val stats: AreaStats?)
 
 /** The local database. Call it off the main thread. */
-class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 3) {
+class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 4) {
     /** Goes up whenever walks, coverage or areas change. */
     val version = MutableStateFlow(0)
     private fun changed() = version.update { it + 1 }
@@ -63,12 +63,16 @@ class Store(context: Context) : SQLiteOpenHelper(context, "walkitall.db", null, 
             db.execSQL("DROP TABLE way")
             db.execSQL(CREATE_WAY)
         }
+        // 4: walks also cover what is right beside them. The roads are still good.
+        rematch(db)
     }
 
     private fun forgetRoads(db: SQLiteDatabase) {
         for (t in listOf("way", "way_cell", "cell")) db.delete(t, null, null)
-        db.execSQL("UPDATE walk SET state = $TO_MATCH WHERE state = $MATCHED")
+        rematch(db)
     }
+
+    private fun rematch(db: SQLiteDatabase) = db.execSQL("UPDATE walk SET state = $TO_MATCH WHERE state = $MATCHED")
 
     private inline fun <T> tx(block: (SQLiteDatabase) -> T): T {
         val db = writableDatabase

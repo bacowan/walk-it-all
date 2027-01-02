@@ -174,6 +174,17 @@ class AppTest {
         assertEquals(500.0, store.areas().single().stats!!.walkedMeters, 15.0)
     }
 
+    @Test fun `update that only matches again keeps the roads`() {
+        town()
+        record(500)
+        process()
+        store.onUpgrade(store.writableDatabase, 3, 4)
+        assertEquals(Store.TO_MATCH, store.walks().single().state)
+        assertEquals(2, store.ways(square.cells()).size)
+        process()
+        assertEquals(Store.MATCHED, store.walks().single().state)
+    }
+
     @Test fun `walking one side of a divided road is enough`() {
         fun side(id: Long, a: LatLon, b: LatLon) = Way(
             id, "High Road", "primary", longArrayOf(id * 10, id * 10 + 1), doubleArrayOf(a.lat, b.lat), doubleArrayOf(a.lon, b.lon), oneway = 1,

@@ -11,7 +11,7 @@ object RoadFilter {
 
     /** Slip roads: made for turning traffic, and beside a street that is walked instead. */
     internal val ramps = setOf("trunk_link", "primary_link", "secondary_link", "tertiary_link")
-    private val paths = setOf("pedestrian", "footway", "path", "steps", "track", "bridleway")
+    internal val paths = setOf("pedestrian", "footway", "path", "steps", "track", "bridleway")
     private val allowed = setOf("yes", "designated", "permissive", "public", "official")
     private val forbidden = setOf("no", "private", "use_sidepath", "customers", "delivery")
 
