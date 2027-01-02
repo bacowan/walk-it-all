@@ -8,6 +8,8 @@ district or draw an area to see what percentage of its streets you have covered.
   or into a vehicle.
 - **Counts by distance.** Walking half a street gives you half its length.
 - **Treats a divided road as one.** Walking either side colours both, and its length counts once.
+- **Counts what is right beside you.** A path within 20 m of a street, or a street within 15 m of another, is
+  walked along with it, since GPS cannot tell them apart.
 - **Counts streets and footpaths.** Motorways, slip roads, overpasses with a street-level road beside them, private
   roads, driveways and parking aisles are left out. So are separately mapped pavements, which would count their
   street twice. The rules are in
