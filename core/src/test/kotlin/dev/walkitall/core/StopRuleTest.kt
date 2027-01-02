@@ -42,6 +42,28 @@ class StopRuleTest {
 
     @Test fun `no GPS at all ends too`() = assertEquals("stood still", StopRule(0).reasonToStop(6 * minute))
 
+    @Test fun `setting off again after a long stop is not cut short`() {
+        val rule = StopRule(0)
+        rule.reading(at(0.0), 0)
+        rule.reading(at(30.0), minute)
+        rule.walkingDetected(7 * minute - 10_000)
+        assertNull(rule.reasonToStop(7 * minute))
+        rule.reading(at(60.0), 8 * minute)
+        assertNull(rule.reasonToStop(14 * minute - 1))
+        assertEquals("stood still", rule.reasonToStop(14 * minute))
+    }
+
+    @Test fun `a few steps during a long stop only delay the end`() {
+        val rule = StopRule(0)
+        rule.reading(at(0.0), 0)
+        rule.reading(at(30.0), minute)
+        rule.walkingDetected(2 * minute)
+        assertEquals("stood still", rule.reasonToStop(7 * minute))
+        rule.walkingDetected(7 * minute)
+        assertNull(rule.reasonToStop(9 * minute - 1))
+        assertEquals("stood still", rule.reasonToStop(9 * minute))
+    }
+
     @Test fun `walking detected again gives a slow start more time`() {
         val rule = StopRule(0)
         rule.reading(at(0.0), 0)

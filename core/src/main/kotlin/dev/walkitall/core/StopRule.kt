@@ -10,6 +10,7 @@ class StopRule(start: Long) {
     private var anchor: Fix? = null
     private var setOff = false
     private var since = start
+    private var notBefore = start
 
     /** Takes a usable GPS reading. */
     @Synchronized fun reading(f: Fix, now: Long) {
@@ -20,13 +21,17 @@ class StopRule(start: Long) {
         since = now
     }
 
-    /** The phone reported walking again, so a slow start gets its time anew. */
+    /**
+     * The phone reported walking again: allow time to get going, at the start or after a long stop.
+     * It won't report the same walking twice, so stopping now could lose the rest of the walk.
+     */
     @Synchronized fun walkingDetected(now: Long) {
-        if (!setOff) since = now
+        notBefore = now + NOT_SET_OFF_MS
     }
 
     /** Why to stop now, or null to go on. */
     @Synchronized fun reasonToStop(now: Long): String? {
+        if (now < notBefore) return null
         val still = now - since
         return when {
             // Without a reading yet, nothing is known about movement: GPS can be slow to start.
